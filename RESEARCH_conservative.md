@@ -60,3 +60,70 @@
 - 把 cap 10% 的 09:01 量能上限寫進 `v13_target` sizing（本腳本已示範 `T.TO1=真實量能; K_OPEN=1.0; liq=cap`），
   並把 (b) 的 13:25 carry 罰项加進出场（目前只有 FC_COST）。
 - headline 從 +158.5% 下修到 **保守 +128%** 作為決策基準；仍遠超 100% 目標且守 MDD<5%。
+
+---
+
+## 即時程式 `gap_fade_auto.py` 已對齊到 v21_conservative（2026-12-01）
+
+使用者選「完整對齊 +147.4%/−4.40% 那份」。已把即時程式的**訊號閘門＋風控**改成與 `v21_conservative.py` 一致。改後 `py_compile` 通過、`test_paper_path.py` 17/17 通過（邏輯鏈未斷）。
+
+### 改了哪些（gap_fade_auto.py）
+| 參數 | 舊（即時） | 新（= v21_conservative） | 位置 |
+|---|---|---|---|
+| S3 門檻 | -0.008 | **-0.012** | :621 |
+| 跳空上限 SHORT | 0.04 | **0.08** | :527 |
+| 漲停距離 | 僅 x10/x2.5 加碼 | **新增 zt_min_dist=0.014 丟單** | :669 + :2724 |
+| 漲停加碼倍數 | zt_m1=10 / zt_m2=2.5 | **1.0 / 1.0（中性化）** | :647-648 |
+| 煞車 | 0.6%→0.50、1.2%→0.25 | **3%→0.30、6%→0.12** | :659-660 |
+| 部位規模 | position_multiplier=1.0 | **2.6（= size_scale）** | :624 |
+| k_trail | 永遠開 | **use_k_trail=False（關）** | :670 + :2747 |
+
+理由：v13_target 引擎的風控**只有**淨值煞車（`rs`），**沒有** zt 加碼、**沒有** k_trail；`size_scale` 註解明言是「same signals, bigger」。所以要把即時程式變成那份策略，必須把即時多出來的 zt 加碼與 k_trail 中性化/關閉，並補上 zt_min_dist 丟單。總額仍受 `max_total_exposure=1.00`＋`account_limit=450萬`＋單筆 25% 上限封頂，不需融資。
+
+### 必須知道的兩件事（誠實）
+1. **即時程式沒有歷史回測模式**（sim/paper/now 都是即時盤；`paper_rehearsal.py` 只跑「今天」單日）。所以 +147.4%/−4.40% **無法用即時程式本身重跑驗證**；唯一驗證途徑是 `python gap_fade_auto.py paper` 跑 1–2 週真實盤，量真實成交率/滑價/煞車。
+2. **兩套 sizing 引擎結構不同**（即時用 base_pos×…×k_trail；引擎用 _weight×size_scale）。參數已對齊到「取同一批訊號、同一風控」，但**不保證即時逐筆 P&L 精確等於 +147%**。paper 實測若 MDD 明顯偏離 −4~−5%，代表引擎差異，需回到「讓即時直接吃回測的訊號+部位輸出」這條路。
+
+### 對齊後即時流程（不變的部分）
+09:00 掃描 → 等 09:01:00（entry_delay_sec=60）→ S3 閘門（09:01 對開盤 < −1.2% 才放空）→ zt_min_dist<1.4% 丟單 → 用 09:01 真實報價進場 → 13:25 強制平倉。
+
+---
+
+## 第 1 步：抽出 `strategy_core.py` 作為單一真相來源（2026-12-01）
+
+目標：讓回測與即時**共用同一份決策數字**，從根本消除 drift（之前 drift 的根源就是兩邊各自寫死參數）。
+
+### 新增 `strategy_core.py`
+單一來源，含：
+- 決策常數：`PRED_Q_MIN=0.20`、`S3_MAX_VS_OPEN=-0.012`、`GAP_MAX_SHORT/LONG=0.08`、`ZT_MIN_DIST=0.014`、`SIZE_SCALE=2.6`、`OPEN_PARTICIPATION=0.10`、`BRAKE=((-0.03,0.30),(-0.06,0.12))`、`DATE_MIN`。
+- `brake_scale(dd)`：淨值煞車（與 v13_target 的 `rs`、即時的 dd_scale 階梯等價）。
+- `passes_gate(direction,pred_q,price_dir,adj_gap,zt_dist)`：canonical 資格判定（回測/即時未來都改呼叫它）。
+
+### 兩邊都改成用它
+- `v21_conservative.py`：`import strategy_core as SC`；`TH/QMIN/GAPMAX/ZTMIN/BRAKE/SS/CAP/DMIN` 全部取自 SC（餵給 `v13_target.run()` 的參數＝單一來源）。
+- `gap_fade_auto.py`：`import strategy_core as SC`；`Config` 的 `s3_max_vs_open/gap_max_*/pred_q_min/zt_min_dist/position_multiplier/max_open_participation/dd_th*/dd_scale*` 全部 = SC 值；煞車計算改 `dd_scale = SC.brake_scale(dd)`。
+
+### 驗證（都綠）
+- `v21_conservative.py 2.6 0.10` → **B +cap10%：年均 +147.4% / MDD −4.40% / 獲利日 72.7%**（與對齊前完全相同 → 重構不改行為）。
+- `test_paper_path.py` → **17/17 通過**。
+- 即時 `Config()` 實測：s3=-0.012、gap=0.08、qmin=0.2、ztmin=0.014、size=2.6、part=0.1、brake 與 `SC.BRAKE` 一致、`brake_scale(-0.04)=0.3`。
+
+### 現況與後續
+- **已消滅的 drift**：決策「數字」與「煞車邏輯」現在只有一份；改 `strategy_core.py` 一處，回測與即時一起動。
+- **尚未做的（第 2 步）**：(a) 把兩邊的「資格判定」都改呼叫 `passes_gate`（即時目前仍是 inline 比較、但讀的是 SC 常數，故不會 drift；`passes_gate` 已備好待接）；(b) 把回測出場從「整天 OHLC」改成照 1 分 K 的因果回放，讓回測＝即時的真實模擬。
+
+
+## 第 2 步：統一資格判定 + 出場前視稽核（2026-12-15）
+
+### 2(a) 兩邊資格判定都改呼叫 `strategy_core.passes_gate`
+- `v21_conservative.py`：先對 panel 逐列跑 `passes_gate`（pred_q→gap→s3→zt，zt 用 `(lu-entry)/entry` 現算），`run()` 改傳 `gap_max=None, zt_min_dist=None` 不再重複過濾。
+- `gap_fade_auto.py`：進場迴圈的 inline S3/zt 區塊改為同一次 `passes_gate` 呼叫；保留 `enable_s3_exhaustion` 與 Path C 不合用 S3 的行為。
+- 驗證：`v21_conservative.py 2.6 0.10` 仍 **B +cap10%：年均 +147.4% / MDD -4.40% / 獲利日 72.7%**；`test_paper_path.py` **17/17**；`Config()` 全欄位 = SC。
+
+### 2(b) 出場前視稽核 `v21_causal_replay.py`
+- 做法：取與 headline 完全相同的進場與部位（同一 `passes_gate` 訊號、同一引擎 sizing），只把出場從「整日 OHLC 的 `exit_of_legal`」換成「逐 1 分 K 因果回放」：TP/SL 由「實際先跨越的那一根」決定（引擎用 branch order 假設停利優先＝盤中前視），成交用真實分 K 價格，13:25 以該分 K 高點保守回補，鎖漲停 carry 到隔日開盤。
+- 結果（2680 筆，2023-05→2026-10）：
+  - 引擎（整日 OHLC）：年均 +147.4% / MDD -4.40% / 獲利日 72.7%
+  - 因果（1 分 K）：年均 +157.4% / MDD -3.02% / 獲利日 75.6%
+- 解讀（重要）：出場端的盤中前視幾乎不影響績效——停利/停損順序假設造成 0 筆翻轉、進場前極值造成的假停損僅 6/2680 筆。因果反而比較高，是因為引擎把強制平倉設在「13:30 收盤 − 固定橋接成本」，而真實 13:25 回補（即使取該分 K 高點）平均比較好，代表引擎在出場時點上偏保守而非樂觀。
+- 結論：+147% headline 不是靠出場前視撐起來的；真正的實盤風險在「進場端」與流動性/滑價，由保守 cap（10% 09:01 量能）與 paper 試跑控管。
