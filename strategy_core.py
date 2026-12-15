@@ -17,6 +17,13 @@ GAP_MAX_SHORT  = 0.08      # skip with |adj_gap| > 8 pct
 GAP_MAX_LONG   = 0.08      # skip with |adj_gap| > 8 pct
 ZT_MIN_DIST    = 0.014     # skip with distance-to-price-limit < 1.4 pct (can't exit)
 
+# --- market-regime filter (observable at the 09:00 auction; OPT-IN, default OFF) ---
+# Skip ALL entries on days the market (0050) gaps down more than this fraction.
+# Validated in RESEARCH_conservative.md step 6: +136.5%/-4.19% vs +124.4%/-4.51%
+# (strictly better on both CAGR and MDD). Set to None to disable. The live trader
+# must pass the 0050 opening gap (open/prev_close-1) into passes_gate to enable it.
+MARKET_GAP_MIN = None      # e.g. -0.010 enables the validated regime filter
+
 # --- sizing / risk ---
 SIZE_SCALE         = 2.6    # "same signals, bigger"; total still capped by exposure/account
 OPEN_PARTICIPATION = 0.10   # per-name cap = 10% of the real 09:01 fill value
@@ -36,6 +43,20 @@ def brake_scale(drawdown):
         if drawdown < th:
             scale = sc
     return scale
+
+
+def market_ok(mkt_gap):
+    """Market-regime gate. Returns (ok: bool, reason: str).
+
+    Off (always ok) when MARKET_GAP_MIN is None or mkt_gap is None. Otherwise the
+    whole day is skipped when the market gaps down more than MARKET_GAP_MIN.
+    mkt_gap must be observable at the 09:00 auction (e.g. 0050 open/prev_close-1).
+    """
+    if MARKET_GAP_MIN is None or mkt_gap is None:
+        return True, ""
+    if mkt_gap < MARKET_GAP_MIN:
+        return False, "market_gap"
+    return True, ""
 
 
 def passes_gate(direction, pred_q, price_dir, adj_gap, zt_dist):
@@ -59,4 +80,14 @@ def passes_gate(direction, pred_q, price_dir, adj_gap, zt_dist):
         return False, "s3"
     if zt_dist is not None and zt_dist < ZT_MIN_DIST:
         return False, "zt"
-    return True, ""
+    return True, ""
+
+
+def passes_gate_with_market(direction, pred_q, price_dir, adj_gap, zt_dist, mkt_gap):
+    """passes_gate plus the opt-in market-regime filter. Single decision point so
+    the backtest and the live trader gate identically. When MARKET_GAP_MIN is None
+    this is exactly passes_gate (mkt_gap is ignored)."""
+    ok, reason = passes_gate(direction, pred_q, price_dir, adj_gap, zt_dist)
+    if not ok:
+        return False, reason
+    return market_ok(mkt_gap)
