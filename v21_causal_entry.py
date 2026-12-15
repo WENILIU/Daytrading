@@ -3,9 +3,9 @@
 The headline enters at the panel opening price and pays a modelled entry_cost
 to approximate the real 09:01 fill. This checks that against reality: for every
 gated trade it reads the real 1-minute bars and takes the price you could ACTUALLY
-get after deciding at 09:01 (the 09:02 open; a conservative variant uses the 09:02
+get after confirming the 09:00 bar at 09:00:59 (the 09:01:00 open; a conservative variant uses the 09:01
 low), measures the entry slippage vs the backtest entry, checks fillability against
-the SECOND-bar (09:02) dollar volume, and rebuilds the book entering at the real
+the 09:01 dollar volume, and rebuilds the book entering at the real
 price with the same causal 1-minute exit. Entry slippage is the honest answer to
 "can I really get the price the backtest assumes".
 """
@@ -128,7 +128,7 @@ def book(pairs):
     rets=[yearly[y]/CAP0*100 for y in sorted(yearly)]
     win=(100.0*sum(1 for d in ds if agg[d]>0)/len(ds)) if ds else 0.0
     return (np.mean(rets) if rets else 0.0), mdd*100.0, win, {int(y):round(r_) for y,r_ in yearly.items()}
-eng=[]; ce=[]; real=[]; cons=[]; slips=[]; parts=[]; n_nobar=0; n_no542=0
+eng=[]; ce=[]; real=[]; cons=[]; slips=[]; parts=[]; n_nobar=0; n_no541=0
 for tr in TR:
     d,code,dirn,notional,gross_e,reason,pr,ex = tr
     eng.append((d, notional*gross_e))
@@ -139,39 +139,39 @@ for tr in TR:
     ex_m,_ = causal_short(pr,lu,tk,tp,bars)
     gm_ = (pr-ex_m)/pr - 2*COST - T.entry_cost("SHORT", adj_gap, price_dir=price_dir)
     ce.append((d, notional*gm_))
-    j542=first_bar(bars,542)
-    if j542 is None:
-        n_no542+=1; real.append((d,notional*gross_e)); cons.append((d,notional*gross_e)); continue
-    ro=float(bars["o"][j542]); rl=float(bars["l"][j542]); rc=float(bars["c"][j542]); rv=float(bars["v"][j542])
+    j541=first_bar(bars,541)
+    if j541 is None:
+        n_no541+=1; real.append((d,notional*gross_e)); cons.append((d,notional*gross_e)); continue
+    ro=float(bars["o"][j541]); rl=float(bars["l"][j541]); rc=float(bars["c"][j541]); rv=float(bars["v"][j541])
     if not (ro>0) or not (rl>0):
-        n_no542+=1; real.append((d,notional*gross_e)); cons.append((d,notional*gross_e)); continue
+        n_no541+=1; real.append((d,notional*gross_e)); cons.append((d,notional*gross_e)); continue
     slips.append((pr-ro)/pr)
-    vol0902=rv*1000.0*rc
-    if vol0902>0: parts.append(notional/vol0902)
-    ex_r,_ = causal_short(ro,lu,tk,tp,bars)
+    vol0901=rv*1000.0*rc
+    if vol0901>0: parts.append(notional/vol0901)
+    ex_r,_ = causal_short(ro,lu,tk,tp,bars,start_mm=541)
     real.append((d, notional*((ro-ex_r)/ro - 2*COST)))
-    ex_c2,_ = causal_short(rl,lu,tk,tp,bars,start_mm=543)
+    ex_c2,_ = causal_short(rl,lu,tk,tp,bars,start_mm=542)
     cons.append((d, notional*((rl-ex_c2)/rl - 2*COST)))
 am_e,mdd_e,win_e,yr_e = book(eng)
 am_m,mdd_m,win_m,yr_m = book(ce)
 am_r,mdd_r,win_r,yr_r = book(real)
 am_c,mdd_c,win_c,yr_c = book(cons)
-print("\\n=== 進場端因果稽核：引擎進場價 vs 真實 09:02 可成交價（決策於 09:01）===",flush=True)
+print("\\n=== 進場端因果稽核：引擎進場價 vs 真實 09:01:00 可成交價（確認於 09:00:59）===",flush=True)
 print(f"[引擎 整日OHLC+entry_cost]   年均 {am_e:+.1f}%  MDD {mdd_e:+.2f}%  獲利日 {win_e:.1f}%  筆 {len(TR)}",flush=True)
 print(f"[因果出場+模型進場(=2b)]    年均 {am_m:+.1f}%  MDD {mdd_m:+.2f}%  獲利日 {win_m:.1f}%",flush=True)
-print(f"[因果出場+真實09:02開盤]    年均 {am_r:+.1f}%  MDD {mdd_r:+.2f}%  獲利日 {win_r:.1f}%",flush=True)
-print(f"[保守:真實09:02低點進場]    年均 {am_c:+.1f}%  MDD {mdd_c:+.2f}%  獲利日 {win_c:.1f}%",flush=True)
-print(f"無1分K資料(保留引擎值): {n_nobar}/{len(TR)}   無09:02分K(保留引擎值): {n_no542}",flush=True)
+print(f"[因果出場+真實09:01開盤]    年均 {am_r:+.1f}%  MDD {mdd_r:+.2f}%  獲利日 {win_r:.1f}%",flush=True)
+print(f"[保守:真實09:01低點進場]    年均 {am_c:+.1f}%  MDD {mdd_c:+.2f}%  獲利日 {win_c:.1f}%",flush=True)
+print(f"無1分K資料(保留引擎值): {n_nobar}/{len(TR)}   無09:01分K(保留引擎值): {n_no541}",flush=True)
 if slips:
     s=np.array(slips)
-    print(f"\\n進場滑價 (引擎價-真實09:02開盤)/引擎價  n={len(s)}",flush=True)
+    print(f"\\n進場滑價 (引擎價-真實09:01開盤)/引擎價  n={len(s)}",flush=True)
     print(f"  平均 {s.mean()*100:+.3f}%   中位 {np.median(s)*100:+.3f}%   引擎偏樂觀(>0) {100.0*(s>0).mean():.1f}%",flush=True)
     print(f"  真實明顯更差(>0.3%): {int((s>0.003).sum())}   真實更好(<0): {int((s<0).sum())}",flush=True)
 if parts:
     p=np.array(parts)
-    print(f"\\n09:02 可成交性 (下單額/09:02分K美元額)  n={len(p)}",flush=True)
+    print(f"\\n09:01 可成交性 (下單額/09:01分K美元額)  n={len(p)}",flush=True)
     print(f"  中位 {np.median(p)*100:.2f}%   平均 {p.mean()*100:.2f}%   >10%: {int((p>0.10).sum())} ({100.0*(p>0.10).mean():.1f}%)   >20%: {int((p>0.20).sum())}",flush=True)
 print("\\n引擎逐年:",yr_e,flush=True)
 print("模型進場逐年:",yr_m,flush=True)
-print("真實09:02開盤逐年:",yr_r,flush=True)
+print("真實09:01開盤逐年:",yr_r,flush=True)
 print("DONE",flush=True)
