@@ -182,7 +182,10 @@ def _gdaily(sub,B):
     r=r.reindex(nxt.index).dropna()
     return r,sel
 GB=_gfit(gd[(gd.cohort=="locked")&(gd.year<=2019)])
-g2f,g2sel=_gdaily(gd[(gd.cohort=="locked")&(gd.year>=2014)],GB)
+_lk=gd[gd.cohort=="locked"]
+_thr=_lk[_lk.year>=2020].vol_ratio.median()   # conservative: only high-turnover locks (realistically buyable)
+_sub=_lk[(_lk.vol_ratio>=_thr)&(_lk.year>=2014)]
+g2f,g2sel=_gdaily(_sub,GB)
 g2d={str(k.date()):float(v) for k,v in g2f.items()}
 print("g2 leg per-trade net %.2f%% WR %.1f%% n=%d" % (g2sel.pnl.mean()*100,(g2sel.pnl>0).mean()*100,len(g2sel)),flush=True)
 # ---- combine: time-shared 450w (v13 intraday-flat, g2 overnight -> no time overlap) ----
