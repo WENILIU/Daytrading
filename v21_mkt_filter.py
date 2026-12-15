@@ -18,6 +18,9 @@ import strategy_core as SC
 from v13_engine import CAP0, COST, snap_price, SLO
 THRESH=float(sys.argv[1]) if len(sys.argv)>1 else -0.010   # -99 => no filter (baseline)
 SIZES=[float(x) for x in (sys.argv[2].split(",") if len(sys.argv)>2 else ["2.6","2.4","2.2","2.0","1.8","1.6","1.4"])]
+# optional: override the S3 exhaustion threshold (milder = more signals)
+if len(sys.argv)>3:
+    SC.S3_MAX_VS_OPEN=float(sys.argv[3]); print(f"OVERRIDE S3_MAX_VS_OPEN={SC.S3_MAX_VS_OPEN}",flush=True)
 # ---- market gap from 0050 (observable at 09:00 auction) ----
 PD=r"D:\gapfade_data"
 po=pd.DataFrame(pd.read_pickle(PD+r"\price_open.pkl")); pc=pd.DataFrame(pd.read_pickle(PD+r"\price_close.pkl"))
@@ -99,4 +102,4 @@ print("size  年均%  MDD%  獲利日%  筆",flush=True)
 for f in SIZES:
     (am,md,wn,yr),n=real_book(f)
     print(f"size={f:.1f}  年均 {am:+.1f}%  MDD {md:+.2f}%  獲利日 {wn:.1f}%  筆 {n}  yearly={yr}",flush=True)
-print("DONE")
+print("DONE")
