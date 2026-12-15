@@ -435,7 +435,7 @@
 
 - 結論（誠實）：不用 g2、只用可靠成交，目前**找不到有邊際的第二訊號**；S3 可靠上限 ≈ **+138%**（受訊號供給而非資金限制）。本步把現行 +124% 推到 +136.5% 且 MDD 更好，是真實可上線的改善；要再上 200% 需要一個經實證有邊際、且與 S3 低相關的新訊號（g2 已被排除）。
 
-- 本步**未改預設**（filter 預設 off）；`v21_mkt_filter.py`、`v21_cap_probe.py`、`v21_long_edge.py` 可重跑複現。
+- 已**接進實盤**：`gap_fade_auto.py` 的資格判定改呼叫 `strategy_core.passes_gate_with_market(..., self.market_gap)`（該檔本就計算 `self.market_gap`＝0050 開盤價、09:00 可觀察）。**開關＝`strategy_core.MARKET_GAP_MIN`（預設 None＝off，實盤行為不變）**；要啟用就設 `-0.010`，回測(`v21_mkt_filter.py`)與即時同步生效（單一來源）。0050 不可用時 `market_gap=0.0`→不跳過（安全）。paper/記錄模式（route C）現成。契約測試 `v21_test_market_filter.py` 綠（off=不漂移、on=跳過跳空向下日、安全退回）。
 
 ---
 

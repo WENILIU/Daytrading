@@ -2717,8 +2717,9 @@ class GapFadeAutoTrader:
                          if sig.open_price else 0.0)
             if self.config.entry_at_open or not self.config.enable_s3_exhaustion:
                 price_dir = self.config.s3_max_vs_open - 1e-9
-            _ok, _reason = SC.passes_gate(
-                sig.direction.value, sig.pred_q, price_dir, sig.adj_gap, sig.zt_dist)
+            _ok, _reason = SC.passes_gate_with_market(
+                sig.direction.value, sig.pred_q, price_dir, sig.adj_gap, sig.zt_dist,
+                self.market_gap)
             if not _ok:
                 if _reason == "s3":
                     skipped_s3 += 1
@@ -2728,6 +2729,9 @@ class GapFadeAutoTrader:
                 elif _reason == "zt":
                     self.log.info(f"  {sig.symbol}: zt_dist {sig.zt_dist*100:.1f}% < "
                                   f"{self.config.zt_min_dist*100:.1f}% -> ZT SKIP")
+                elif _reason == "market_gap":
+                    self.log.info(f"  {sig.symbol}: market gap {self.market_gap*100:+.2f}% "
+                                  f"< {SC.MARKET_GAP_MIN*100:.1f}% -> MARKET SKIP (whole day)")
                 else:
                     self.log.info(f"  {sig.symbol}: gate reject ({_reason}) -> SKIP")
                 continue
