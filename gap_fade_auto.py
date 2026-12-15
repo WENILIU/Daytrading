@@ -13,6 +13,7 @@ Prerequisites:
 Version: 2026-10-18
 """
 
+import strategy_core as SC
 import time
 import json
 import logging
@@ -524,8 +525,8 @@ class Config:
     # LONG 0.08 - the binding constraint is the measured entry cost, which for LONG
     #   is +0.38 pct at 5-7 pct gap, +0.23 at 7-10, +0.72 at >=10 (v13_target.ENTRY_COST).
     #   0.07/0.08/0.10 all give the same drawdown; 0.06 starts cutting working LONGs.
-    gap_max_short = 0.04            # skip SHORT with |adj_gap| > 4 pct
-    gap_max_long = 0.08             # skip LONG with |adj_gap| > 8 pct
+    gap_max_short = SC.GAP_MAX_SHORT  # single source: strategy_core
+    gap_max_long = SC.GAP_MAX_LONG   # single source: strategy_core
 
     def gap_cap(self, direction):
         """The gap ceiling for one direction. None means uncapped."""
@@ -542,7 +543,7 @@ class Config:
 
     # ===== v13 MODEL (exported by v13_export_model.py) =====
     model_path = _HERE / "v13_model.pkl"
-    pred_q_min = 0.20               # skip bottom 20 pct of predicted PnL
+    pred_q_min = SC.PRED_Q_MIN       # single source: strategy_core
     max_factor_lag_days = 10      # panel older than this -> feed NaN factors, like the backtest
 
     # ===== v13 EXIT =====
@@ -618,10 +619,10 @@ class Config:
     # annual reaches +199%/-4.29% at size=1.4 and +208%/-4.73% at size=1.6, versus
     # -0.5% at only +171%/-5.22%.
     enable_s3_exhaustion = True     # True = apply the 09:01 exhaustion gate
-    s3_max_vs_open = -0.008         # require raw vs open < -0.8% to enter (route C)
+    s3_max_vs_open = SC.S3_MAX_VS_OPEN   # single source: strategy_core
 
     # ===== v13 POSITION SIZING (pred_q ladder x regime multipliers) =====
-    position_multiplier = 1.0       # leverage knob (backtest frontier: 0.6/1.0/1.5)
+    position_multiplier = SC.SIZE_SCALE  # single source: strategy_core
     pos_cap_pct = 0.25              # hard cap per name
     # 1.75. This is the only knob between the target and not reaching it, and it is
     # the one knob that does NOT change risk: with the per-direction gap caps in place
@@ -646,6 +647,7 @@ class Config:
     max_total_exposure = 1.00
     zt_bp1 = 0.015; zt_m1 = 10.0   # zt_dist < 1.5 pct  -> x10 (loss capped by limit-up)
     zt_bp2 = 0.045; zt_m2 = 2.5    # zt_dist < 4.5 pct  -> x2.5
+    zt_min_dist = SC.ZT_MIN_DIST    # single source: strategy_core
     # The brake THRESHOLDS stay where they are; only how hard it shrinks changed.
     # Measured 2026-11-02 (v16_search.py / v16_g.py, exposure pinned at 1.00 because
     # the account has no financing): shrinking to 50/25 instead of 30/12 is worth
@@ -656,8 +658,8 @@ class Config:
     # so the brake itself is doing real work - it is the depth of the cut that was
     # wrong, not the rule. The grid between 50/25 and 60/35 is noise (52/26 measures
     # worse than 55/28), so the safer side of it was taken.
-    dd_th1 = 0.006; dd_scale1 = 0.50   # equity DD > 0.6 pct  -> x0.50
-    dd_th2 = 0.012; dd_scale2 = 0.25   # equity DD > 1.2 pct  -> x0.25
+    dd_th1 = 0.03; dd_scale1 = 0.30    # single source: strategy_core BRAKE
+    dd_th2 = 0.06; dd_scale2 = 0.12    # single source: strategy_core BRAKE
     k_model_scale = 0.02            # k_model = clip(0.5 + pred/0.02, 0, 2)
     # k_model is OFF by default. Measured on the corrected universe (2026-10-27):
     # it adds no return (CAGR 167.8% vs 167.3%) and worsens MDD (-4.34% vs -4.59%),
@@ -694,7 +696,7 @@ class Config:
     # as 0.25 with a better drawdown, and it is the only setting that stays inside
     # -5 pct once the entry cost is the measured one rather than the old curve.
     # The measured participation p90 falls from 10.2 pct to 6.8 pct.
-    max_open_participation = 0.10
+    max_open_participation = SC.OPEN_PARTICIPATION  # single source: strategy_core
     # A count limit, and it IS a risk rule now (2026-11-02, v19_ordercap.py). It used to
     # be sized as a pure API-load guard: count_cap.py measured 34 candidates/day pass the
     # filters, 9.4 get funded, p99 = 22, max = 26, so 30 "never binds on performance".
@@ -2706,16 +2708,29 @@ class GapFadeAutoTrader:
                                   f"+{self.config.entry_delay_sec:.0f}s ({why}), SKIP")
                     continue
 
-            # ===== S3 exhaustion gate: skip unless 09:01 already fell past threshold =====
-            if self.config.enable_s3_exhaustion and not self.config.entry_at_open:
-                raw_vs_open = ((entry_price - sig.open_price) / sig.open_price
-                               if sig.open_price else 0.0)
-                if raw_vs_open >= self.config.s3_max_vs_open:
+            # ===== eligibility gate: single source of truth = strategy_core.passes_gate =====
+            # Path B (entry_at_open=False) is the production path and applies the full gate,
+            # including the 09:01 S3 exhaustion check. Path C (legacy open-price arm) and
+            # enable_s3_exhaustion=False have no 09:01 move to test, so they pass a price_dir
+            # that clears the S3 term; the rest of the gate (pred_q/gap/zt) still applies.
+            price_dir = ((entry_price - sig.open_price) / sig.open_price
+                         if sig.open_price else 0.0)
+            if self.config.entry_at_open or not self.config.enable_s3_exhaustion:
+                price_dir = self.config.s3_max_vs_open - 1e-9
+            _ok, _reason = SC.passes_gate(
+                sig.direction.value, sig.pred_q, price_dir, sig.adj_gap, sig.zt_dist)
+            if not _ok:
+                if _reason == "s3":
                     skipped_s3 += 1
                     self.log.info(
-                        f"  {sig.symbol}: 09:01 {raw_vs_open*100:+.2f}% vs open, "
+                        f"  {sig.symbol}: 09:01 {price_dir*100:+.2f}% vs open, "
                         f"not down > {self.config.s3_max_vs_open*100:.1f}% -> S3 SKIP")
-                    continue
+                elif _reason == "zt":
+                    self.log.info(f"  {sig.symbol}: zt_dist {sig.zt_dist*100:.1f}% < "
+                                  f"{self.config.zt_min_dist*100:.1f}% -> ZT SKIP")
+                else:
+                    self.log.info(f"  {sig.symbol}: gate reject ({_reason}) -> SKIP")
+                continue
 
             # ===== v13 sizing: base_pos x zt_mult x dd_scale x k_model x k_trail =====
             if sig.zt_dist < self.config.zt_bp1:
@@ -2727,12 +2742,7 @@ class GapFadeAutoTrader:
 
             peak = max(self._peak_equity, self._current_equity)
             dd = (self._current_equity - peak) / peak if peak > 0 else 0.0
-            if dd < -self.config.dd_th2:
-                dd_scale = self.config.dd_scale2
-            elif dd < -self.config.dd_th1:
-                dd_scale = self.config.dd_scale1
-            else:
-                dd_scale = 1.0
+            dd_scale = SC.brake_scale(dd)
 
             k_model = (min(2.0, max(0.0, 0.5 + sig.pred / self.config.k_model_scale))
                        if self.config.use_k_model else 1.0)

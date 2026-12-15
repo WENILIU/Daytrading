@@ -5,18 +5,22 @@ import sys, io, warnings, pickle, hashlib; warnings.filterwarnings("ignore")
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
 import numpy as np, pandas as pd
 import v13_target as T
+import strategy_core as SC
 from v13_engine import snap_price, CAP0, SLO
 # 保守版. 基準=v21_report 真實成本冠軍(th-1.2/gap8,size2.6)。兩段式: PassA 只建 09:01 量能矩陣(純量),
 #   base/cap 引擎跑; PassB 只對 cap-run 實際成交的 (code,date) 讀完整分钟K做 (b) 修正。
-TH=-0.012; QMIN=0.20; GAPMAX=0.08; ZTMIN=0.014; LIQ=0.25; BRAKE=((-0.03,0.30),(-0.06,0.12)); DMIN="2023-05-23"
-SS=float(sys.argv[1]) if len(sys.argv)>1 else 2.6; CAP=float(sys.argv[2]) if len(sys.argv)>2 else 0.10
+TH=SC.S3_MAX_VS_OPEN; QMIN=SC.PRED_Q_MIN; GAPMAX=SC.GAP_MAX_SHORT; ZTMIN=SC.ZT_MIN_DIST; LIQ=0.25; BRAKE=SC.BRAKE; DMIN=SC.DATE_MIN  # strategy values from strategy_core
+SS=float(sys.argv[1]) if len(sys.argv)>1 else SC.SIZE_SCALE; CAP=float(sys.argv[2]) if len(sys.argv)>2 else SC.OPEN_PARTICIPATION
 ONE=r"D:\Codex\2026-11-14\new-chat-2\outputs\capital_stock_data\data\fugle_1m"
 ONEF={f[:-8]:os.path.join(ONE,f) for f in os.listdir(ONE)} if os.path.isdir(ONE) else {}
 os.makedirs("fill_probe",exist_ok=True)
 
 D=T.D.copy(); D["_d"]=pd.to_datetime(D["date"])
 BASE=D[(D["_d"]>=pd.Timestamp(DMIN))&(~D["blocked"].values)]
-Dw=BASE[(BASE["pred_q"].fillna(-1)>=QMIN)&(BASE["price_dir"]<TH)]
+Bt=BASE.copy()
+Bt["_zt"]=np.where(Bt["direction"].values=="SHORT",(Bt["lu"].values-Bt["entry"].values)/Bt["entry"].values,(Bt["entry"].values-Bt["ld"].values)/Bt["entry"].values)
+_keep=[i for i,rr in Bt.iterrows() if SC.passes_gate(str(rr["direction"]),(None if pd.isna(rr["pred_q"]) else float(rr["pred_q"])),float(rr["price_dir"]),float(rr["adj_gap"]),float(rr["_zt"]))[0]]
+Dw=BASE.loc[_keep]
 ctx={}
 for _,rr in Dw.iterrows():
     ctx[(str(pd.Timestamp(rr["date"]).date()),str(rr["stock"]).zfill(4),rr["direction"])]=dict(
@@ -52,11 +56,11 @@ def run(cap_on):
     mk()
     if cap_on:
         o1,ok=T.TO1,T.K_OPEN; T.TO1=FV; T.K_OPEN=1.0
-        r=T.run(slip_scale=1.0,date_min=DMIN,s3=False,size_scale=SS,exposure=1.0,gap_max=GAPMAX,
-                zt_min_dist=ZTMIN,liq=CAP,brake=BRAKE,capture=True); T.TO1,T.K_OPEN=o1,ok
+        r=T.run(slip_scale=1.0,date_min=DMIN,s3=False,size_scale=SS,exposure=1.0,gap_max=None,
+                zt_min_dist=None,liq=CAP,brake=BRAKE,capture=True); T.TO1,T.K_OPEN=o1,ok
     else:
-        r=T.run(slip_scale=1.0,date_min=DMIN,s3=False,size_scale=SS,exposure=1.0,gap_max=GAPMAX,
-                zt_min_dist=ZTMIN,liq=LIQ,brake=BRAKE,capture=True)
+        r=T.run(slip_scale=1.0,date_min=DMIN,s3=False,size_scale=SS,exposure=1.0,gap_max=None,
+                zt_min_dist=None,liq=LIQ,brake=BRAKE,capture=True)
     return r
 
 # ---- Pass B: 只對 cap-run 實際成交且有1m 的 (code,date) 读完整分钟K ----
