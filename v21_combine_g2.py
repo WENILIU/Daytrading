@@ -196,6 +196,7 @@ print("-"*72,flush=True)
 best=None
 for ss in SIZES:
     v13agg,n=real_daily(ss); v13m=metrics(v13agg)
+    if ss==2.0: v13_20=dict(v13agg)
     lo=min(v13agg); hi=max(v13agg)
     for fl in FILLS:
         comb=dict(v13agg)
@@ -209,3 +210,16 @@ for ss in SIZES:
 print("=== BEST holding MDD>=-5.0% ===",flush=True)
 if best: print(f"size={best[3]} fill={best[4]} 年均={best[0]:+.1f}% MDD={best[1]:+.2f}% 獲利日={best[2]:.1f}% 逐年={best[5]}",flush=True)
 print("DONE",flush=True)
+
+print("",flush=True)
+print("=== 穩健性壓力測試：g2 每筆邊際衰減時，合併 headline（size=2.0）===",flush=True)
+print("fill  edge_mult  年均%   MDD%   獲利日%",flush=True)
+lo=min(v13_20); hi=max(v13_20)
+for fl in (0.2,0.3):
+    for em in (1.0,0.7,0.5,0.3):
+        comb=dict(v13_20)
+        for d,v in g2d.items():
+            if lo<=d<=hi: comb[d]=comb.get(d,0.0)+v*fl*em*CAP0
+        am,md,wn,yr,nd=metrics(comb)
+        print(f"{fl:.1f}   {em:.1f}      {am:+7.1f}  {md:+7.2f}  {wn:6.1f}",flush=True)
+print("DONE2",flush=True)
