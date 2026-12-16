@@ -329,7 +329,8 @@ TWSE MIS 保留為退路。驗證指令：`python gap_fade_auto.py scan`（只�
 python v13_factors.py --seed      # 只需一次
 python v13_factors.py --refresh
 
-# 2. 產生可上線模型
+# 2. 產生可上線模型（需先有 universe15_nola.pkl；從零重建見下方『如何用 v13_export_model.py 重建模型』）
+python v13_build.py
 python v13_export_model.py
 
 # 3. 今天模擬跑一遍（不下真單，now = 立即執行）
@@ -344,13 +345,54 @@ python v13_live_risk.py quotes     # 08:58 執行，量測開盤報價可見延�
 python v13_live_risk.py orders     # 盤中執行，量測 submit->ack 延遲與送單吞吐
 ```
 
-## 必要外部資料
+## 執行實盤需要哪些非 repo 檔案
 
+Repo 只有程式碼。要跑實盤／模擬，下列**不在 repo** 的檔案必須先就位（換機器或重新 clone 不會自動帶來）。
+
+### 模型與訓練池（缺了即時程式跑不起來）
+| 檔案 | 位置 | 誰讀它 | 怎麼產生 |
+|---|---|---|---|
+| `v13_model.pkl` | repo 目錄 | `gap_fade_auto.py` 載入給訊號打分 | `python v13_export_model.py`（見下方重建） |
+| `universe15_nola.pkl` | repo 目錄 | `v13_export_model.py` 的訓練池 | `python v13_build.py` |
+| `valid_stocks.txt` | repo 目錄 | 即時掃描宇宙（可交易清單） | 已入 repo |
+
+### 因子與面板（產生上面兩者的前置，皆在 `D:\gapfade_data\`）
+| 檔案 | 內容 |
+|---|---|
+| `zt_factors.pkl` `zt_turnover.pkl` `zt_latest.pkl` | 因子面板／成交額／最新列快取（`v13_factors.py` 產生） |
+| `price_{open,close,high,low,vol}.pkl` | 價量矩陣（回測／衰竭稽核用，實盤不需要） |
+| `disposal_panel_full.pkl` | 處置股逐日面板（TWSE + TPEx 官方公告） |
+| `fcd_panel_full.pkl` | 防範股逐日面板 |
+| `daytrade_dead_list.pkl` | 當沖黑名單 |
+
+### 上游資料源（產生因子面板的來源）
 | 路徑 | 內容 |
 |---|---|
-| `D:\AI專案\StockAgent\finlab\database\price_*.pkl` | 每日 OHLCV（因子面板來源，需維持更新） |
-| `D:\gapfade_data\zt_factors.pkl` `zt_turnover.pkl` `zt_latest.pkl` | 因子面板／成交額／最新列快取 |
-| `D:\gapfade_data\disposal_panel_full.pkl` | 處置股逐日面板（TWSE + TPEx 官方公告，47,714 筆） |
+| `D:\AI專案\StockAgent\finlab\database\price_*.pkl` | 每日 OHLCV（`v13_factors.py` 讀，需 finlab VIP 維持更新） |
+
+### 券商 SDK（下單需要，非 Python 套件）
+| 路徑 | 內容 |
+|---|---|
+| `D:\CapitalAPI\...\元件\x64\SKCOM.dll` | 群益策略王 COM 元件（`live`／`paper` 下單需要；`sim`／`now`／`scan` 不需要） |
+
+### 執行期狀態（自動產生，已 gitignore，不用準備）
+`equity_state.json`（淨值／回撤煞車）、`signal_history.json`、`trail30_state.json`、`trading_logs/`。
+
+## 如何用 `v13_export_model.py` 重建模型
+
+`v13_model.pkl` 是 walk-forward 模型（用 < 当年資料訓練）。換環境或要把模型更新到最新資料時，依序跑：
+
+```bash
+# 1. 刷新因子面板與 T-1 成交額（向 finlab VIP 抓最新日 K -> append -> 重建）
+python v13_factors.py --seed      # 只需一次
+python v13_factors.py --refresh   # 每日開盤前
+# 2. 重建訓練池 universe15_nola.pkl（讀 disposal_panel_full.pkl + zt_factors.pkl）
+python v13_build.py
+# 3. 輸出可上線模型 v13_model.pkl（讀 universe15_nola.pkl）
+python v13_export_model.py
+```
+
+重建後會印 `SAVED v13_model.pkl ... train_end <日期>`；即時程式載入時也會 log `v13 model loaded: trained through <train_end>`。兩者日期應一致且接近今天，否則模型過舊（stale）。
 
 ## 已知限制
 
