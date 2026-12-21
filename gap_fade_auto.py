@@ -607,6 +607,18 @@ class Config:
     # 五檔讀不到時退回「最新價跨越 N 個 tick」，並在日誌標出是哪一種來源。
     entry_fallback_ticks = 1
 
+    # ===== 0050 late-open DELAYED MODE =====
+    # 0050's first trade sometimes prints after 09:01 (TWSE ETF opening imbalance).
+    # Its 09:0x open IS the real official open (verified 38/38 vs the daily open), so
+    # rather than skipping the day we re-poll until it prints, then decide & enter on
+    # that real open. Measured (v21, 2025 late-open days): entering 1 bar later is on
+    # average BETTER (+0.64%/trade, 7/7 months positive, t=8.2) -> headline +147.4%
+    # -> +150.0%, MDD unchanged. Set enable_benchmark_delay=False for the old
+    # "retry 25s then skip the day" behaviour.
+    enable_benchmark_delay = True
+    benchmark_delay_until = "09:02:30"   # re-poll 0050 until this clock, then give up
+    benchmark_poll_interval = 2.0
+
     # ===== S3 exhaustion gate (09:01 pre-trade price check) =====
     # After Path B reads the book at 09:00+entry_delay_sec, only take a signal if the
     # traded price has already moved past s3_max_vs_open vs the open, i.e.
@@ -1802,13 +1814,23 @@ class GapFadeAutoTrader:
             self.log.warning(f"  Market drawdown calc failed: {e}")
             return 0.0
 
-    def _retry_benchmark_gap(self, deadline_s: float = 25.0, interval_s: float = 2.0):
+    def _retry_benchmark_gap(self, deadline_s: float = 25.0, interval_s: float = 2.0,
+                             until_clock: str | None = None):
         """Re-poll the benchmark (0050) open until it prints or the deadline.
 
         Only called when the batch scan did not get 0050's open, which happens when
         0050's first trade lags past the scan. Returns the opening gap, or None.
-        Kept short so it cannot push the entry materially past 09:01."""
+        With until_clock set (delayed mode) the deadline is that wall-clock time so we
+        can wait for a genuinely late 0050 open (09:0x) and trade on its real open;
+        otherwise the deadline is now + deadline_s (old, short, skip-the-day mode)."""
         code = str(self.config.benchmark_no)
+        if until_clock:
+            try:
+                hh, mm, ss = (int(x) for x in until_clock.split(":"))
+                tgt = datetime.now().replace(hour=hh, minute=mm, second=ss, microsecond=0)
+                deadline_s = max(0.0, (tgt - datetime.now()).total_seconds())
+            except Exception:
+                pass
         end = time.time() + max(0.0, deadline_s)
         while True:
             try:
@@ -1979,7 +2001,15 @@ class GapFadeAutoTrader:
         #   3) otherwise SKIP trading today rather than trade on a wrong market gap.
         bg = getattr(self, "benchmark_gap", None)
         if bg is None:
-            bg = self._retry_benchmark_gap()
+            if getattr(self.config, "enable_benchmark_delay", False):
+                self.log.info("  0050 open not visible yet -> DELAYED MODE: re-polling "
+                              "until %s for its real open (enter 1 bar later)"
+                              % getattr(self.config, "benchmark_delay_until", "09:02:30"))
+                bg = self._retry_benchmark_gap(
+                    interval_s=float(getattr(self.config, "benchmark_poll_interval", 2.0)),
+                    until_clock=str(getattr(self.config, "benchmark_delay_until", "09:02:30")))
+            else:
+                bg = self._retry_benchmark_gap()
         if bg is not None:
             self.market_gap = bg
             self.log.info(f"  Market gap (0050 open, v13 def): {self.market_gap*100:+.2f}%")
