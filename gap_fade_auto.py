@@ -1968,16 +1968,15 @@ class GapFadeAutoTrader:
         # Market gap = 0050 opening gap (v13 def). 0050 is a TAIEX-tracking ETF:
         # its opening price is fixed at the 09:00 auction, but the realtime feed
         # only fills the "open" field when 0050's first trade prints, which for an
-        # ETF can lag to 09:0x. On those days do NOT fall back to a cross-sectional
-        # proxy: measured on 2023-05..now (879 days) a median or dollar-weighted
-        # basket is biased +0.13..0.37% vs 0050 and flips 50-90% of near-threshold
-        # selection, i.e. it would change performance. Order of preference:
+        # ETF can lag to 09:0x. There is NO faithful substitute for 0050's open:
+        # measured on 2023-05..now (879 days) the TAIEX index open (Yahoo ^TWII)
+        # systematically UNDER-states the gap vs 0050 (0050 gaps run ~1.5-2x larger;
+        # median |diff| 0.27%, p95 1.5%, 56% of near-threshold selection flips), and
+        # a cross-sectional basket is biased +0.13..0.37% (50-90% flips). Trading on
+        # either would change performance. So:
         #   1) 0050 open (exact v13 def) when available;
         #   2) a bounded re-poll of 0050 (covers the seconds-late case);
-        #   3) the TAIEX index open, which 0050 tracks and which is computed from
-        #      every constituent's auction open at 09:00:00 (available immediately,
-        #      and unbiased vs 0050, unlike a cross-sectional basket);
-        #   4) otherwise skip trading today rather than trade on a wrong market gap.
+        #   3) otherwise SKIP trading today rather than trade on a wrong market gap.
         bg = getattr(self, "benchmark_gap", None)
         if bg is None:
             bg = self._retry_benchmark_gap()
@@ -1985,17 +1984,11 @@ class GapFadeAutoTrader:
             self.market_gap = bg
             self.log.info(f"  Market gap (0050 open, v13 def): {self.market_gap*100:+.2f}%")
         else:
-            idx = self.yahoo.get_market_gap()
-            if idx:
-                self.market_gap = idx
-                self.log.warning(f"  Market gap FALLBACK (TAIEX index, ~0050): "
-                                 f"{self.market_gap*100:+.2f}%")
-            else:
-                self.market_gap = None
-                self.log.error("  Market gap unavailable (0050 late + index failed) "
-                               "-> SKIP trading today (no biased proxy).")
-                self.signals = []
-                return self.signals
+            self.market_gap = None
+            self.log.error("  Market gap unavailable (0050 open not printed by the "
+                           "retry deadline) -> SKIP trading today; no faithful proxy.")
+            self.signals = []
+            return self.signals
 
         # The broker's product-level day-trade permission, applied BEFORE any signal is
         # built: position weights are allocated over the signal set, so a name dropped
