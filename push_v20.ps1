@@ -16,6 +16,8 @@ $files = @(
   "v13_target.py",
   "v13_build_idx.py",
   "v13_train_idx.py",
+  "v13_build_ind.py",
+  "v13_train_ind.py",
   "STRATEGY_v20_DECISION.md",
   "RESEARCH_v20_1min_exhaustion.md",
   "v13_gmc_run.py",
