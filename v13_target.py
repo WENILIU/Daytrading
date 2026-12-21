@@ -1,4 +1,4 @@
-"""Search for a configuration that still clears CAGR 100 pct / MDD -5 pct once the
+﻿"""Search for a configuration that still clears CAGR 100 pct / MDD -5 pct once the
 entry has to be paid for.
 
 Frame, and why this frame: the book is pinned at 4_500_000 and every profit is
@@ -35,7 +35,8 @@ import v13_sizing as S
 from v13_executable import slip_cost, K_OPEN, FC_COST, SL_COST
 
 CFG = dict(kmode="one", tmode="on", min_weight=0.005, min_range=0.001)
-_, got, _ = run_backtest(capture=("2014-01-01", "2026-12-31"), capital=CAP0, **CFG)
+import os as _os; _SIG=_os.environ.get("V13_SIG", "signals_v13.pkl")
+_, got, _ = run_backtest(capture=("2014-01-01", "2026-12-31"), capital=CAP0, sig=_SIG, **CFG)
 D = got["D"].copy(); D["stock"] = D["stock"].astype(str)
 TO1 = pd.read_pickle(r"D:\gapfade_data\zt_turnover.pkl").shift(1)
 BASE = {k: v for k, v in S.R9.items() if k not in ("min_turnover_factor", "dv_cap", "dv_skip")}

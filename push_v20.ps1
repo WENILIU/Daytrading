@@ -1,4 +1,4 @@
-# push_v20.ps1 - stage, commit, and push the v20+v21 research round to GitHub.
+﻿# push_v20.ps1 - stage, commit, and push the v20+v21 research round to GitHub.
 # Run in YOUR OWN terminal as weni.liu (you own the repo + have GitHub creds).
 # Right-click > "Run with PowerShell" also works.
 # Stages ONLY the deliberate files (not scratch scripts, not signals_v13.pkl, not the 93MB lianxi_metrics.pkl).
@@ -14,6 +14,8 @@ $files = @(
   "README.md",
   "gap_fade_auto.py",
   "v13_target.py",
+  "v13_build_idx.py",
+  "v13_train_idx.py",
   "STRATEGY_v20_DECISION.md",
   "RESEARCH_v20_1min_exhaustion.md",
   "v13_gmc_run.py",
