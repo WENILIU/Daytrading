@@ -2005,6 +2005,9 @@ class GapFadeAutoTrader:
                 self.log.info("  0050 open not visible yet -> DELAYED MODE: re-polling "
                               "until %s for its real open (enter 1 bar later)"
                               % getattr(self.config, "benchmark_delay_until", "09:02:30"))
+                self.exec_stats["benchmark_delay_triggered"] = True
+                self.exec_stats["benchmark_delay_until"] = str(
+                    getattr(self.config, "benchmark_delay_until", "09:02:30"))
                 bg = self._retry_benchmark_gap(
                     interval_s=float(getattr(self.config, "benchmark_poll_interval", 2.0)),
                     until_clock=str(getattr(self.config, "benchmark_delay_until", "09:02:30")))
@@ -2012,9 +2015,16 @@ class GapFadeAutoTrader:
                 bg = self._retry_benchmark_gap()
         if bg is not None:
             self.market_gap = bg
+            if self.exec_stats.get("benchmark_delay_triggered"):
+                _to = self.exec_stats.get("t_open")
+                self.exec_stats["benchmark_delay_recovered_at_s"] = (
+                    round(time.time() - _to, 1) if _to else None)
+                self.exec_stats["benchmark_delay_gap_pct"] = round(bg * 100, 3)
             self.log.info(f"  Market gap (0050 open, v13 def): {self.market_gap*100:+.2f}%")
         else:
             self.market_gap = None
+            if self.exec_stats.get("benchmark_delay_triggered"):
+                self.exec_stats["benchmark_delay_failed"] = True
             self.log.error("  Market gap unavailable (0050 open not printed by the "
                            "retry deadline) -> SKIP trading today; no faithful proxy.")
             self.signals = []
@@ -3205,6 +3215,24 @@ class GapFadeAutoTrader:
         self.log.info(f"  rejected orders: {len(rej)}  retried: {len(retr)}")
         for r in rej[:10]:
             self.log.info(f"    {r['symbol']} code={r['ack_code']} {r.get('msg','')}")
+
+        # 0050 late-open DELAYED MODE: did it trigger today, and did it recover the
+        # real open (and when)? This is the daily post-market record that turns the
+        # 2025-sample +0.64%/trade into a live-measured fill rate over coming weeks.
+        if st.get("benchmark_delay_triggered"):
+            if st.get("benchmark_delay_recovered_at_s") is not None:
+                self.log.info(
+                    f"  BENCHMARK DELAY MODE: TRIGGERED -> traded on 0050 real open "
+                    f"{st['benchmark_delay_recovered_at_s']:.1f}s after 09:00:00 "
+                    f"(gap {st.get('benchmark_delay_gap_pct', 0):+.2f}%)")
+            elif st.get("benchmark_delay_failed"):
+                self.log.info(
+                    f"  BENCHMARK DELAY MODE: TRIGGERED -> NOT recovered by "
+                    f"{st.get('benchmark_delay_until','?')} -> SKIPPED today")
+            else:
+                self.log.info("  BENCHMARK DELAY MODE: TRIGGERED")
+        else:
+            self.log.info("  BENCHMARK DELAY MODE: not needed (0050 open on time)")
 
         # Entry slippage. The backtest fills at the 09:00:00 opening price;
         # reality fills seconds later at a different price. This is the one
