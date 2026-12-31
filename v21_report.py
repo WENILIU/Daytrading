@@ -45,7 +45,7 @@ ap.add_argument("--start", default="2023-05-23")
 ap.add_argument("--end", default="2026-12-31")
 ap.add_argument("--no-replay", action="store_true", help="不讀 1m，只用引擎(已內含真實 09:01 成本)")
 ap.add_argument("--outdir", default=None, help="CSV 輸出目錄，預設目前工作目錄")
-ap.add_argument("--size", type=float, default=2.6, help="size_scale；保守 MDD-safe=2.6(預設)")
+ap.add_argument("--size", type=float, default=2.2, help="size_scale；真實口徑(F2)壓線 MDD-safe=2.2(預設)")
 ap.add_argument("--aggressive", action="store_true", help="舊口徑：用 T-1 proxy 流動性上限(會高估小盤可成交性)。預設=保守版(真實 09:01 量能上限)。")
 a = ap.parse_args(); S, E = a.start, a.end; SS = a.size; tag = "%s_%s_size%s%s" % (S, E, ("%g" % a.size), ("_aggr" if a.aggressive else "_cons"))
 OUT = a.outdir or os.getcwd()
@@ -83,7 +83,7 @@ for _, rr in BASEF.iterrows():
         predq=float(rr["pred_q"]), direction=rr["direction"], lu=float(rr["lu"]),
         ld=float(rr["ld"]), tk=float(rr["tick"]), tp=float(rr["tp"]))
 
-def real_exit(c, fill, phi, plo, pcl):
+def real_exit(c, fill, phi, plo, pcl, ps, pl):
     """真實 09:01 成交價 entry + 僅入場後 OHLC 回放，套用引擎相同法規出場規則。回傳(出場價, 淨pct, 原因)。"""
     ex, _, _, reason, gross = exit_of_legal(c["direction"], fill, phi, plo, pcl, c["lu"], c["ld"], c["tk"], c["tp"])
     if reason == "13:25 強制平倉":
@@ -91,11 +91,16 @@ def real_exit(c, fill, phi, plo, pcl):
     elif reason.startswith("停損"):
         gross -= SL_COST
     gross -= 2 * COST
+    # charge the same price-limit carry the engine charges when the close is pinned
+    if (c["direction"] == "SHORT" and pcl >= float(c["lu"]) - 1e-9) or \
+       (c["direction"] == "LONG" and pcl <= float(c["ld"]) + 1e-9):
+        gross -= (ps if c["direction"] == "SHORT" else pl)
     return ex, gross, reason
 
 td = []; daily = {}; cov_en = []; cov_re = []; cache = {}
+real_daily = {}; real_ret_list = []; n_real = 0; n_fb = 0
 for (dd, code, side, notional, gross, reason, pr, ex) in r["trades"]:
-    c = ctx.get((dd, code, side), {})
+    c = ctx.get((dd, code, side), {}); hit = False
     lots = int(round(notional / 1000.0 / pr)) if pr > 0 else 0
     row = dict(日期=dd, 股票=code, 方向=side, 模型排名=c.get("rank", ""),
         跳空pct=round(c.get("gap", np.nan) * 100, 2) if c else "",
@@ -111,7 +116,7 @@ for (dd, code, side, notional, gross, reason, pr, ex) in r["trades"]:
         pt = cache[code].get(pd.Timestamp(dd))
         if pt is not None:
             f, phi, plo, pcl = pt
-            rex, rgross, rreason = real_exit(c, float(f), phi, plo, pcl)
+            rex, rgross, rreason = real_exit(c, float(f), phi, plo, pcl, T.PIN_SHORT_MEASURED, T.PIN_LONG_MEASURED); hit = True
             row["真實進場價0901"] = round(float(f), 3); row["真實出場價"] = round(rex, 3)
             row["真實出場原因"] = rreason; row["真實淨pct"] = round(rgross * 100, 3)
             row["真實淨額元"] = round(notional * rgross)
@@ -121,6 +126,11 @@ for (dd, code, side, notional, gross, reason, pr, ex) in r["trades"]:
                 row[k] = ""
     td.append(row)
     e = daily.setdefault(dd, [0.0, 0, 0]); e[0] += notional * gross; e[1] += 1; e[2] += 1 if gross > 0 else 0
+    g_real = rgross if hit else gross
+    real_ret_list.append(g_real)
+    if hit: n_real += 1
+    else: n_fb += 1
+    re_ = real_daily.setdefault(dd, [0.0, 0, 0]); re_[0] += notional * g_real; re_[1] += 1; re_[2] += 1 if g_real > 0 else 0
 tdf = pd.DataFrame(td).sort_values(["日期", "模型排名"])
 pp = r"%s\v21_trades_%s.csv" % (OUT, tag); tdf.to_csv(pp, index=False, encoding="utf-8-sig")
 print("WROTE", pp, len(tdf), "筆")
@@ -148,6 +158,40 @@ for y in yrs:
                       獲利日=sum(1 for k in daily if k.startswith(str(y)) and daily[k][0] > 0)))
 ydf = pd.DataFrame(yrows); py = r"%s\v21_yearly_%s.csv" % (OUT, tag); ydf.to_csv(py, index=False, encoding="utf-8-sig")
 print("WROTE", py)
+# ===== 真·逐筆真實分K headline（真實 09:01 進場 + 真實 K 跑 TP/SL；缺 1m 退回引擎校準成本）=====
+if not a.no_replay and real_daily:
+    def _book(dmap):
+        bk = float(CAP0); pk = float(CAP0); worst = 0.0; yr = {}; dp = []
+        for d in sorted(dmap):
+            y = dmap[d][0]; bk += y
+            if bk > CAP0: bk = CAP0
+            pk = max(pk, bk); dd = (bk - pk) / pk; worst = min(worst, dd)
+            dp.append((d, y, bk, dd)); yy = int(pd.Timestamp(d).year); yr[yy] = yr.get(yy, 0.0) + y
+        return yr, worst * 100, dp
+    ryr, rmdd, rdp = _book(real_daily)
+    ryears = sorted(ryr); rrets = [ryr[k] / CAP0 * 100 for k in ryears]
+    rwin = 100.0 * sum(1 for g in real_ret_list if g > 0) / max(len(real_ret_list), 1)
+    print("\n=== 真·逐筆真實分K headline ===")
+    print("覆蓋：真實回放 %d 筆 / 退回引擎 %d 筆（共 %d 筆）" % (n_real, n_fb, len(real_ret_list)))
+    print("年均(平均) %+.1f%% | 部位MDD %+.2f%% | 淨勝率 %.1f%%" % (np.mean(rrets), rmdd, rwin))
+    rdpath = pd.DataFrame(rdp, columns=["date", "yuan", "book", "dd"]); rdpath["year"] = pd.to_datetime(rdpath["date"]).dt.year
+    rrows = []
+    for y in ryears:
+        sub = rdpath[rdpath["year"] == y]
+        rrows.append(dict(年=y, 報酬pct=round(ryr[y] / CAP0 * 100, 1), 年內最大回撤pct=round(sub["dd"].min() * 100, 2),
+                          成交=sum(1 for k in real_daily if k.startswith(str(y)) and real_daily[k][1] > 0),
+                          獲利日=sum(1 for k in real_daily if k.startswith(str(y)) and real_daily[k][0] > 0)))
+    pd.DataFrame(rrows).to_csv(r"%s\v21_yearly_%s_real.csv" % (OUT, tag), index=False, encoding="utf-8-sig")
+    rrows2 = []; cumr = 0.0
+    for d in sorted(real_daily):
+        ds = pd.Timestamp(d).strftime("%Y-%m-%d"); e = real_daily[d]; cumr += e[0]
+        rrows2.append(dict(日期=ds, 成交=e[1], 勝=e[2], 敗=e[1] - e[2], 淨額元=round(e[0]),
+                           淨pct對450萬=round(e[0] / CAP0 * 100, 3), 累計淨額元=round(cumr)))
+    pd.DataFrame(rrows2).to_csv(r"%s\v21_daily_%s_real.csv" % (OUT, tag), index=False, encoding="utf-8-sig")
+    print("WROTE real yearly/daily: v21_yearly_%s_real.csv / v21_daily_%s_real.csv" % (tag, tag))
+    print("逐年(真實):")
+    for y in rrows:
+        print("  %s: 報酬 %+6.1f%%  年內回撤 %+5.2f%%  成交日 %d 獲利日 %d" % (y["年"], y["報酬pct"], y["年內最大回撤pct"], y["成交"], y["獲利日"]))
 
 print("\n=== 全期驗證（引擎=真實 09:01 成本口徑, entry_cost 已內含 S3_REAL_ENTRY）===")
 print("區間 %s~%s | 交易筆=%d 淨勝率 %.1f%%" % (S, E, len(r["trades"]), win))
