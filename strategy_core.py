@@ -5,8 +5,11 @@ BOTH the backtest (v13_target via its caller v21_conservative) and the live
 trader (gap_fade_auto) MUST import these values / functions so the two engines
 cannot drift on WHICH trades are taken, HOW BIG, or WHEN to brake.
 
-Values reproduce the conservative headline: annual +147.4% / position MDD -4.40%
-(v21_conservative.py: cap10% real 09:01 fill, size=2.6, 4.5M no-financing).
+Live baseline = the causal / real-fill path: annual ~+141% / position MDD ~-5.0%
+(v21_replay_vs_causal.py: decide at 09:01:00, then fill and resolve TP/SL on the
+real minute bars, size=2.2). The A-engine backtest proxy (v21_conservative.py:
+cap10% real 09:01 fill, size=2.2, 4.5M no-financing) measures slightly higher at
++142.9% / -3.95%; treat it as the optimistic upper bound, not the live number.
 Change a number HERE and both engines move together.
 """
 
