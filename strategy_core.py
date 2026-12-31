@@ -25,7 +25,7 @@ ZT_MIN_DIST    = 0.014     # skip with distance-to-price-limit < 1.4 pct (can't 
 MARKET_GAP_MIN = None      # e.g. -0.010 enables the validated regime filter
 
 # --- sizing / risk ---
-SIZE_SCALE         = 2.6    # "same signals, bigger"; total still capped by exposure/account
+SIZE_SCALE         = 2.2    # "same signals, bigger"; total still capped by exposure/account
 OPEN_PARTICIPATION = 0.10   # per-name cap = 10% of the real 09:01 fill value
 # drawdown brake: (equity_dd_threshold, position_scale); dd is negative.
 # Identical to v13_target's `rs` ladder and gap_fade_auto's dd_scale ladder.
@@ -80,7 +80,8 @@ def passes_gate(direction, pred_q, price_dir, adj_gap, zt_dist):
         return False, "s3"
     if zt_dist is not None and zt_dist < ZT_MIN_DIST:
         return False, "zt"
-    return True, ""
+    return True, ""
+
 
 
 def passes_gate_with_market(direction, pred_q, price_dir, adj_gap, zt_dist, mkt_gap):

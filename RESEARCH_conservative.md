@@ -1059,3 +1059,28 @@ python v21_replay_delay_32.py --start 2023-05-23 --end 2026-12-31 --year 2025
 ### 最終結論（不變，且更強）
 - 合成 market_gap 只經模型通道影響策略；在現行完整配置下 headline **+1.6pp、MDD 不變**（不傷），但 **8 勝 11 負、top-3 日佔 60%、跨配置符號不穩** → 38 日、雜訊驅動，**不足以據此上實盤**。
 - 若要繼續：只能**向前 paper/記錄模式**累積真實暫緩日再評估。產物：`_conserv_base.pkl`、`_conserv_syn.pkl`（逐日聚合）。
+
+
+---
+
+## 第 25 步：近期 OOS 完整 27 日真實回放（現行 size 2.2、含漲停 pin-carry，2026-12-31）
+
+### 動機與方法（取代第 14 步的 26 日版）
+第 14 步的真實回放用的是舊 `verify_1m_trades.csv`（較窄候選、**未計漲停 pin-carry**、market_gap 來源不同）。本步用 `extract_real_fills.py` **以現行 live 管線一致重建**：候選＝live scored universe（`_scored_universe_recent.pkl`）∩ SHORT ∩ S3(price_dir<−1.2%)，出場＝正規 `v13_engine.exit_of_legal` + 保守成本（13:25 FC_COST / 停損 SL_COST / 2×COST / 收盤鎖漲停 pin-carry −3.149%）。並補抽 12-30，湊齊 **2026-11-23→12-30 共 27 個交易日**。重跑：`python extract_real_fills.py` 產 `verify_1m_trades_full.csv` → `python validate_recent.py --trades verify_1m_trades_full.csv --end 2026-12-30`。
+
+### 組合績效（Stage C：size 2.2、真實 09:01 量能 cap 10%、煞車；與 +141% 同一把尺）
+- 區間報酬 **+29.8% / 部位 MDD −2.14% / 淨勝率 67.9%**（168 筆、7.6 筆/日、22 個有成交日）。
+- 引擎每筆平均 **+1.325%** ＝ 回測 in-sample 真實口徑 +1.33%/筆（**一致**）。
+- 唯一 MDD 來源 `12-03 −2.14%`；其後 `12-09 −1.38%`、`12-21 −1.19%`；`12-30 +0.83%`。全程遠在 −5% 內。
+
+### 真實 vs 回測 的差異（核心解讀）
+| 口徑 | 每筆平均 | 含義 |
+| --- | --- | --- |
+| 引擎實際選出的單（含 zt_min 1.4% / gap_max 8% / cap 閘） | **+1.325%** | 與回測 +1.33% 一致 → 選股+風控在實盤資料上照回測表現 |
+| 未過引擎閘的原始 S3 候選（真實成交、含 pin-carry） | +0.881%（524 筆、勝率 57.1%） | 較低，正是被閘拿掉的邊際單 |
+
+### 含義（誠實）
+- **引擎實際下單的績效＝回測預測**（+1.325%≈+1.33%），組合 +29.8%、MDD −2.14% 都在預算內 → 實盤可行、風險受控。
+- 原始候選 +0.881% 說明 zt_min/gap_max/cap 三道閘在實盤值約 **+0.45pp/筆**，不可移除。
+- 27 日小樣本且落在年底偏多窗，**+29.8% 不可外推為年化**；用途是驗證「實盤能否做到回測」，答案是能、且 MDD 更安全。
+- 產物：`extract_real_fills.py`、`verify_1m_trades_full.csv`、`vr_full27/real_strategy_*.csv`。`strategy_core.SIZE_SCALE` 同步為 2.2。
